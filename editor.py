@@ -8,14 +8,13 @@ import copy
 import glob
 import os
 import queue
-import shutil
 import subprocess
 import sys
 import tempfile
 import threading
 
 from PySide6.QtCore import QPointF, QRectF, Qt, QTimer, QUrl
-from PySide6.QtGui import QAction, QColor, QFont, QKeySequence, QPainter, QPalette, QPen, QPixmap, QPolygonF
+from PySide6.QtGui import QAction, QColor, QFont, QIcon, QKeySequence, QPainter, QPalette, QPen, QPixmap, QPolygonF
 from PySide6.QtMultimedia import QAudioOutput, QMediaPlayer
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (QApplication, QCheckBox, QFileDialog, QHBoxLayout, QInputDialog, QLabel,
@@ -39,8 +38,8 @@ def tc(t):
 
 def load_peaks(src):
     """Loudness per 1/100 s, 0..1, for drawing the waveform."""
-    raw = subprocess.run(["ffmpeg", "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "4000",
-                          "-f", "s16le", "-"], capture_output=True).stdout
+    raw = subprocess.run([ac.FFMPEG, "-v", "error", "-i", src, "-vn", "-ac", "1", "-ar", "4000",
+                          "-f", "s16le", "-"], capture_output=True, **ac.NO_WINDOW).stdout
     a = array.array("h")
     a.frombytes(raw[:len(raw) // 2 * 2])
     if sys.byteorder == "big":
@@ -53,8 +52,8 @@ def load_peaks(src):
 
 def load_thumbs(src, dur, folder):
     step = max(1.0, dur / 300)
-    subprocess.run(["ffmpeg", "-v", "error", "-i", src, "-vf", f"fps=1/{step},scale=-2:52", "-q:v", "5",
-                    os.path.join(folder, "t%05d.jpg")])
+    subprocess.run([ac.FFMPEG, "-v", "error", "-i", src, "-vf", f"fps=1/{step},scale=-2:52", "-q:v", "5",
+                    os.path.join(folder, "t%05d.jpg")], **ac.NO_WINDOW)
     return step, sorted(glob.glob(os.path.join(folder, "t*.jpg")))
 
 
@@ -695,12 +694,16 @@ def dark(app):
 
 
 def main():
+    for name in ("stdout", "stderr"):  # the windowed app has none; download progress bars write to them
+        if getattr(sys, name) is None:
+            setattr(sys, name, open(os.devnull, "w"))
     app = QApplication(sys.argv)
     app.setApplicationName("Autocut")
+    app.setWindowIcon(QIcon(os.path.join(os.path.dirname(ac.FONT), "icon.png")))
     dark(app)
     w = Editor()
     w.show()
-    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
+    if not ac.FFMPEG:
         QMessageBox.critical(w, "ffmpeg missing", "Autocut needs ffmpeg.\nGet it from https://ffmpeg.org/download.html")
     elif len(sys.argv) > 1:
         w.load(sys.argv[1])

@@ -2,7 +2,8 @@
 """Autocut: pick a video, press one button, get a tighter edit back.
 
 Cuts dead air, removes "um"/"uh" with AI speech recognition (Whisper, runs
-offline), and burns in captions. Needs ffmpeg on PATH.
+offline), and burns in captions. Uses the ffmpeg from the imageio-ffmpeg package,
+or the one on PATH.
 
   python editor.py                  # open the editor
   python autocut.py video.mp4 ...   # no window: auto-edit straight from the terminal
@@ -19,32 +20,46 @@ import threading
 FILLERS = {"um", "umm", "uh", "uhh", "uhm", "erm", "er", "ah", "hmm", "mm", "mhm"}
 # Whisper drops fillers unless the prompt shows it a verbatim transcript.
 VERBATIM_PROMPT = "Umm, so, uh, I was like, hmm... Okay, um, here's the thing."
+FONT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "CaptionFont.ttf")
+# Keep ffmpeg from flashing a console window for every call in the Windows app.
+NO_WINDOW = {"creationflags": 0x08000000} if sys.platform == "win32" else {}
+try:
+    import imageio_ffmpeg
+    FFMPEG = imageio_ffmpeg.get_ffmpeg_exe()
+except Exception:  # not installed, or its binary is missing: fall back to PATH
+    FFMPEG = shutil.which("ffmpeg")
 
 
-def _run(cmd):
-    r = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace")
-    if r.returncode:
-        raise RuntimeError(f"{cmd[0]} failed:\n{r.stderr[-1500:]}")
+def _run(args, check=True, binary=False):
+    if not FFMPEG:
+        raise RuntimeError("ffmpeg isn't installed. Get it from https://ffmpeg.org/download.html")
+    text = {} if binary else {"text": True, "encoding": "utf-8", "errors": "replace"}
+    r = subprocess.run([FFMPEG, *args], capture_output=True, **text, **NO_WINDOW)
+    if check and r.returncode:
+        err = r.stderr if not binary else r.stderr.decode("utf-8", "replace")
+        raise RuntimeError(f"ffmpeg failed:\n{err[-1500:]}")
     return r
 
 
 def probe(path):
     """(duration_seconds, has_audio)"""
-    out = _run(["ffprobe", "-v", "error", "-show_entries", "format=duration:stream=codec_type",
-                "-of", "default=nw=1", path]).stdout
-    dur = float(re.search(r"duration=([\d.]+)", out).group(1))
-    return dur, "codec_type=audio" in out
+    err = _run(["-hide_banner", "-i", path], check=False).stderr  # no output file: ffmpeg just describes the input
+    m = re.search(r"Duration: (\d+):(\d+):([\d.]+)", err)
+    if not m:
+        raise RuntimeError(err.strip().splitlines()[-1] if err.strip() else "Not a video ffmpeg can read.")
+    h, mi, se = m.groups()
+    return int(h) * 3600 + int(mi) * 60 + float(se), bool(re.search(r"Stream #.*: Audio:", err))
 
 
 def silence_threshold(path, aggressiveness):
     """dB level counted as silence: the clip's average loudness minus a margin (1 = gentle, 10 = tight)."""
-    err = _run(["ffmpeg", "-hide_banner", "-i", path, "-vn", "-af", "volumedetect", "-f", "null", "-"]).stderr
+    err = _run(["-hide_banner", "-i", path, "-vn", "-af", "volumedetect", "-f", "null", "-"]).stderr
     mean = float(re.search(r"mean_volume: (-?[\d.]+) dB", err).group(1))
     return max(-60.0, min(-15.0, mean - (22 - 1.6 * aggressiveness)))
 
 
 def find_silences(path, thr_db, min_pause, dur):
-    err = _run(["ffmpeg", "-hide_banner", "-i", path, "-vn", "-af",
+    err = _run(["-hide_banner", "-i", path, "-vn", "-af",
                 f"silencedetect=n={thr_db:.1f}dB:d={min_pause}", "-f", "null", "-"]).stderr
     starts = [float(x) for x in re.findall(r"silence_start: (-?[\d.]+)", err)]
     ends = [float(x) for x in re.findall(r"silence_end: ([\d.]+)", err)]
@@ -58,8 +73,12 @@ def transcribe(path, model_size, log):
     except ImportError:
         raise RuntimeError("AI features need faster-whisper:  pip install faster-whisper")
     log(f"Loading AI speech model '{model_size}' (first run downloads it)…")
+    import numpy as np
     model = WhisperModel(model_size, device="auto", compute_type="int8")
-    segments, info = model.transcribe(path, word_timestamps=True, initial_prompt=VERBATIM_PROMPT)
+    # Decode with our ffmpeg rather than faster-whisper's PyAV path, which breaks with av>=19.
+    audio = np.frombuffer(_run(["-v", "error", "-i", path, "-vn", "-ac", "1", "-ar", "16000", "-f", "f32le", "-"],
+                               binary=True).stdout, np.float32)
+    segments, info = model.transcribe(audio, word_timestamps=True, initial_prompt=VERBATIM_PROMPT)
     words = []
     for seg in segments:
         words += [(w.start, w.end, w.word.strip()) for w in seg.words or []]
@@ -121,7 +140,7 @@ def make_srt(lines, keeps):
 
 
 def _ffmpeg_script_flag():
-    major = int(re.search(r"version n?(\d+)", _run(["ffmpeg", "-version"]).stdout).group(1))
+    major = int(re.search(r"version n?(\d+)", _run(["-version"]).stdout).group(1))
     return "-/filter_complex" if major >= 7 else "-filter_complex_script"
 
 
@@ -131,8 +150,8 @@ def render(src, keeps, out, srt, progress):
         graph.append(f"[0:v]trim=start={s:.3f}:end={e:.3f},setpts=PTS-STARTPTS[v{i}]")
         graph.append(f"[0:a]atrim=start={s:.3f}:end={e:.3f},asetpts=PTS-STARTPTS[a{i}]")
     graph.append("".join(f"[v{i}][a{i}]" for i in range(len(keeps))) + f"concat=n={len(keeps)}:v=1:a=1[cv][a]")
-    style = "FontName=Arial,FontSize=18,Bold=1,Outline=2,Shadow=0,MarginV=40"
-    graph.append(f"[cv]subtitles=subs.srt:force_style='{style}'[v]" if srt else "[cv]null[v]")
+    style = "FontName=DejaVu Sans,FontSize=18,Bold=1,Outline=2,Shadow=0,MarginV=40"
+    graph.append(f"[cv]subtitles=subs.srt:fontsdir=.:force_style='{style}'[v]" if srt else "[cv]null[v]")
     total = sum(e - s for s, e in keeps)
 
     with tempfile.TemporaryDirectory() as tmp:
@@ -141,14 +160,15 @@ def render(src, keeps, out, srt, progress):
         if srt:
             with open(os.path.join(tmp, "subs.srt"), "w", encoding="utf-8") as f:
                 f.write(srt)
-        cmd = ["ffmpeg", "-y", "-hide_banner", "-nostats", "-i", os.path.abspath(src),
+            shutil.copy(FONT, tmp)  # the bundled ffmpeg can't look up system fonts
+        cmd = [FFMPEG, "-y", "-hide_banner", "-nostats", "-i", os.path.abspath(src),
                _ffmpeg_script_flag(), "graph.txt", "-map", "[v]", "-map", "[a]",
                "-c:v", "libx264", "-preset", "veryfast", "-crf", "20", "-pix_fmt", "yuv420p",
                "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
                "-progress", "pipe:1", os.path.abspath(out)]
         # cwd=tmp so the subtitles filter gets a bare filename: no path escaping on Windows.
         p = subprocess.Popen(cmd, cwd=tmp, stdout=subprocess.PIPE, stderr=subprocess.PIPE,
-                             text=True, encoding="utf-8", errors="replace")
+                             text=True, encoding="utf-8", errors="replace", **NO_WINDOW)
         err = []
         threading.Thread(target=lambda: err.extend(p.stderr), daemon=True).start()
         for line in p.stdout:
@@ -169,8 +189,6 @@ def output_path(src):
 def analyze(src, aggressiveness=5, min_pause=0.5, pad=0.12, fillers=True, captions=True,
             model="base", log=print):
     """The AI edit decision: (duration, keep spans, caption lines), all in source time."""
-    if not shutil.which("ffmpeg") or not shutil.which("ffprobe"):
-        raise RuntimeError("ffmpeg isn't installed. Get it from https://ffmpeg.org/download.html")
     dur, has_audio = probe(src)
     if not has_audio:
         raise RuntimeError("This video has no sound, so there's nothing to edit by.")

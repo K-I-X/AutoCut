@@ -1,39 +1,24 @@
 # Autocut
 
-A timeline video editor where AI makes the first cut. Open a video and press **Auto-edit**. Autocut:
+A video editor where AI makes the first cut. Open a video and press **Auto-edit**. Autocut:
 
 - cuts pauses and dead air
-- removes "um", "uh", "hmm" (AI speech recognition: Whisper, runs offline on your computer)
+- removes "um", "uh", "hmm" (AI speech recognition: Whisper, runs on your computer)
 - writes captions you can edit, burns them into the video, and also saves them as a `.srt` file
 
 Every cut lands on the timeline, so you can watch the edit and fix anything before you export.
 The original file is never touched.
 
-## Setup (once)
+## Download
 
-1. Install **Python 3.9+** from python.org. On Windows, tick "Add Python to PATH" during setup.
-2. Install **ffmpeg**:
-   - Mac: `brew install ffmpeg`
-   - Windows: `winget install ffmpeg`
-   - Linux: `sudo apt install ffmpeg`
-3. Install the app's libraries:
+Get the app for **Windows** or **Mac** from the [Releases page](https://github.com/K-I-X/AutoCut/releases/latest).
+Nothing else to install. The release page says which file to pick and how to get past the first-launch warning.
 
-```bash
-pip install -r requirements.txt
-```
+## Using it
 
-## Use
-
-```bash
-python editor.py
-```
-
-Open a video (**Ctrl+O**, or drop a file on the window), press **Auto-edit**, press **Space** to watch the result, then **Export**.
-The first auto-edit downloads the speech model (about 150 MB).
+Open a video (**Ctrl+O** / **Cmd+O**, or drop a file on the window), press **Auto-edit**, press **Space** to watch the result, then **Export**.
 
 If it cuts too much, lower **How tight to cut**. If it leaves short pauses in, lower **Shortest pause to cut**.
-
-### On the timeline
 
 | Do this | How |
 |---|---|
@@ -47,18 +32,15 @@ If it cuts too much, lower **How tight to cut**. If it leaves short pauses in, l
 | Undo / redo | Ctrl+Z / Ctrl+Shift+Z |
 | Export | Ctrl+M |
 
-## No window
+On a Mac, Ctrl in these shortcuts is Cmd.
 
-To auto-edit straight from the terminal:
+## Making a new release
 
-```bash
-python autocut.py myvideo.mp4 --tight 7 --model small
-```
+Push a version tag, for example `v1.0.1`. GitHub Actions builds the Windows installer and both Mac apps
+and publishes them on the Releases page (`.github/workflows/build.yml`). From the Actions tab, **Run workflow** builds
+them without publishing.
 
-Run `python autocut.py --help` for all options. `--model small` or `medium` hears words more accurately but runs slower.
+## Running from source
 
-## Tests
-
-```bash
-python test_autocut.py
-```
+For developers: install Python 3.10+, then `pip install -r requirements.txt` and run `python editor.py`.
+`python test_autocut.py` runs the tests, and `python autocut.py video.mp4` auto-edits without opening a window.

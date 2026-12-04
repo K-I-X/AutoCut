@@ -1,11 +1,16 @@
-# Builds the Windows installer and the Mac apps. Push a tag like v1.0.1 to publish them as a release;
-# "Run workflow" on the Actions tab builds them as downloadable artifacts without releasing.
+# Builds the Windows installer and the Mac apps.
+# Actions tab -> Build apps -> Run workflow: type a version (v1.0.1) to publish a release, or leave it empty to only build.
+# Pushing a tag like v1.0.1 also publishes.
 name: Build apps
 
 on:
   push:
     tags: ["v*"]
   workflow_dispatch:
+    inputs:
+      version:
+        description: "Version to publish, like v1.0.1. Leave empty to only build."
+        required: false
 
 permissions:
   contents: write
@@ -24,7 +29,7 @@ jobs:
             file: Autocut-Mac-Intel.dmg
     runs-on: ${{ matrix.os }}
     env:
-      APP_VERSION: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || '0.0.0' }}
+      APP_VERSION: ${{ inputs.version || (startsWith(github.ref, 'refs/tags/v') && github.ref_name) || '0.0.0' }}
     steps:
       - uses: actions/checkout@v4
 
@@ -72,7 +77,7 @@ jobs:
           if-no-files-found: error
 
   release:
-    if: always() && startsWith(github.ref, 'refs/tags/v')
+    if: always() && (inputs.version != '' || startsWith(github.ref, 'refs/tags/v'))
     needs: build
     runs-on: ubuntu-latest
     steps:
@@ -86,5 +91,6 @@ jobs:
       - name: Publish release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: ${{ inputs.version || github.ref_name }}
         run: |
-          gh release create "$GITHUB_REF_NAME" out/* --title "Autocut $GITHUB_REF_NAME" --notes-file packaging/release-notes.md
+          gh release create "$TAG" out/* --target "$GITHUB_SHA" --title "Autocut $TAG" --notes-file packaging/release-notes.md

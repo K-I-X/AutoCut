@@ -36,9 +36,9 @@ On a Mac, Ctrl in these shortcuts is Cmd.
 
 ## Making a new release
 
-Push a version tag, for example `v1.0.1`. GitHub Actions builds the Windows installer and both Mac apps
-and publishes them on the Releases page (`.github/workflows/build.yml`). From the Actions tab, **Run workflow** builds
-them without publishing.
+On GitHub, open **Actions → Build apps → Run workflow**, type a version like `v1.0.1`, and press **Run workflow**.
+About 10 minutes later the Windows installer and both Mac apps are on the Releases page.
+Leave the version empty to only build them (they appear as downloads on the workflow run).
 
 ## Running from source
 

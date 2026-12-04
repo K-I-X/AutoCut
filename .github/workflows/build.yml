@@ -93,4 +93,9 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           TAG: ${{ inputs.version || github.ref_name }}
         run: |
-          gh release create "$TAG" out/* --target "$GITHUB_SHA" --title "Autocut $TAG" --notes-file packaging/release-notes.md
+          # Re-running a version adds or replaces its files, e.g. after a Mac build GitHub couldn't schedule.
+          if gh release view "$TAG" > /dev/null 2>&1; then
+            gh release upload "$TAG" out/* --clobber
+          else
+            gh release create "$TAG" out/* --target "$GITHUB_SHA" --title "Autocut $TAG" --notes-file packaging/release-notes.md
+          fi
